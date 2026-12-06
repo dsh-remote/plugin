@@ -130,6 +130,7 @@ function createRelay(options = {}) {
 
   function authenticated(token, hostId, touch = false) {
     if (match(masterToken, token)) return true;
+    if (options.singleHost) return false;
     const entry = tokens.get(hostId);
     if (!entry || !match(entry.token, token)) return false;
     if (touch) {
@@ -329,6 +330,7 @@ function createRelay(options = {}) {
     }
     if (closing) return json(res, 503, { error: 'stopping' });
     if (url.pathname === '/api/claim-token') {
+      if (options.singleHost) return json(res, 403, { error: 'host_managed_locally' });
       if (req.method !== 'POST') return json(res, 405, { error: 'method_not_allowed' });
       const payload = await readBody(req);
       if (payload.error) {

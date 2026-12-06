@@ -19,6 +19,9 @@ function apply(ctx, config = {}) {
   const stateDir = config.stateDir || process.env.DRC_STATE_DIR || join(homedir(), '.dsh', 'dsh-remote-control-v06');
   const configFile = join(stateDir, 'settings.json');
   const idFile = join(stateDir, 'identity.json');
+  const embeddedConfig = config.embeddedRelay || read(join(stateDir, 'embedded-relay.json'));
+  const embeddedMode = embeddedConfig?.enabled === true;
+  let embedded;
   let host;
   let hostId;
   let settings = read(configFile) || {};
@@ -26,22 +29,26 @@ function apply(ctx, config = {}) {
   let stopped = false;
   let change = Promise.resolve();
 
-  const serverUrl = () => config.serverUrl || settings.serverUrl || process.env.DRC_SERVER_URL || 'wss://drc.provid.cc/v06';
+  const serverUrl = () => embeddedMode ? embeddedConfig.publicUrl : config.serverUrl || settings.serverUrl || process.env.DRC_SERVER_URL || 'wss://drc.provid.cc/v06';
   const configuredToken = () => config.hostToken || settings.hostToken || process.env.DRC_HOST_TOKEN || '';
   const state = () => {
     const snapshot = host?.status() || { state: 'offline', relay: 'offline', serverUrl: serverUrl(), version,
       relayProblem: serverUrl() ? '中继暂不可用' : '请配置中继地址', paired: 0, onlinePhones: 0, waiting: 0, sas: '' };
-    return { ...snapshot, tokenConfigured: !!configuredToken(), serverLocked: !!config.serverUrl };
+    return { ...snapshot, tokenConfigured: !!configuredToken(), serverLocked: embeddedMode || !!config.serverUrl };
   };
 
   async function restart() {
     await host?.stop();
     host = null;
     if (stopped || !serverUrl()) return;
+    if (embeddedMode && !embedded) {
+      embedded = await require('./embedded.cjs').startEmbedded(embeddedConfig, stateDir);
+      if (stopped) { await embedded.close(); embedded = null; return; }
+    }
     const kernel = createKernel(ctx, { newSessionCwd: config.newSessionCwd || process.env.DRC_NEW_SESSION_CWD, stateDir, log });
     const awake = createAwake({ enabled: config.keepAwake?.enabled !== false, idleReleaseSec: config.keepAwake?.idleReleaseSec ?? 300,
       report: (status) => host?.emit({ t: 'ev.keep_awake_state', ...status }) });
-    host = createHost({ url: serverUrl(), token: configuredToken(), hostId, kernel, stateDir, awake, log,
+    host = createHost({ url: serverUrl(), transportUrl: embedded?.transportUrl, token: embedded?.token || configuredToken(), hostId, kernel, stateDir, awake, log,
       label: config.hostLabel || 'DSH' });
     await host.start();
   }
@@ -63,7 +70,7 @@ function apply(ctx, config = {}) {
           const task = change.then(async () => {
             const next = { ...settings };
             if ('serverUrl' in patch) {
-              if (config.serverUrl) throw new Error('中继地址由宿主配置固定');
+              if (embeddedMode || config.serverUrl) throw new Error('中继地址由宿主配置固定');
               if (typeof patch.serverUrl !== 'string' || patch.serverUrl.length > 512) throw new Error('中继地址无效');
               const value = patch.serverUrl.trim();
               if (value) httpEndpoint(value, '/healthz');
@@ -91,7 +98,7 @@ function apply(ctx, config = {}) {
     stopped = true;
     routeCleanup?.();
     for (const off of disposers.splice(0)) { try { off(); } catch {} }
-    void host?.stop().catch(() => {});
+    void Promise.resolve(host?.stop()).catch(() => {}).then(() => embedded?.close()).catch(() => {});
   }
 
   try {
