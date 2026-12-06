@@ -3,7 +3,9 @@
   "version": "0.6.3",
   "private": true,
   "description": "DeepSeek Harness remote control via a WeChat mini program",
-  "engines": { "node": ">=20" },
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "test": "node --test --test-reporter=tap --test-timeout=12000 tests/*.test.cjs",
     "build": "node scripts/build.cjs",
@@ -13,6 +15,7 @@
   "dependencies": {
     "js-base64": "3.7.8",
     "marked": "15.0.12",
+    "qrcode": "1.5.4",
     "tweetnacl": "1.0.3",
     "ws": "8.22.0"
   },

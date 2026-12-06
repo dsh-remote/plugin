@@ -36,9 +36,9 @@ function httpEndpoint(url, suffix) {
   return address.toString();
 }
 
-function createHost({ url, hostId, label = 'DSH', token: manualToken, kernel, stateDir, fetchImpl = globalThis.fetch,
+function createHost({ url, transportUrl = url, hostId, label = 'DSH', token: manualToken, kernel, stateDir, fetchImpl = globalThis.fetch,
   clock = systemClock, awake, onStatus = () => {}, log = () => {} }) {
-  const endpoint = httpEndpoint(url, '/api/claim-token');
+  const endpoint = httpEndpoint(transportUrl, '/api/claim-token');
   if (!HOST_ID.test(hostId || '')) throw new Error('Host id is required');
   if (!kernel || !stateDir) throw new Error('Kernel port and state directory are required');
   const stateFile = join(stateDir, 'channels-v06.json');
@@ -284,7 +284,7 @@ function createHost({ url, hostId, label = 'DSH', token: manualToken, kernel, st
   function openSocket() {
     if (!started || stopping || blocked || !token || socket) return;
     let current;
-    try { current = new WebSocket(url, { maxPayload: MAX_FRAME, handshakeTimeout: 8000, perMessageDeflate: false }); }
+    try { current = new WebSocket(transportUrl, { maxPayload: MAX_FRAME, handshakeTimeout: 8000, perMessageDeflate: false }); }
     catch { revise('offline', '无法连接中继'); scheduleReconnect(); return; }
     socket = current;
     revise('connecting');
@@ -346,7 +346,7 @@ function createHost({ url, hostId, label = 'DSH', token: manualToken, kernel, st
   }
 
   async function getCodeImage(code) {
-    const route = new URL(httpEndpoint(url, '/code'));
+    const route = new URL(httpEndpoint(transportUrl, '/code'));
     route.searchParams.set('token', code);
     const answer = await fetchImpl(route, { headers: { authorization: 'Bearer ' + token }, signal: AbortSignal.timeout(10000) });
     if (!answer.ok) throw new Error('中继无法生成小程序码');

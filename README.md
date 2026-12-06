@@ -62,6 +62,24 @@ curl -fsS https://drc.provid.cc/v06/healthz       # 中继：ok / version / host
 配对类问题先看中继日志（`paired` 每次都成功 ⇒ 断点在配对之后的收尾；`already_used` ⇒ 重连拿烧掉的码再认领）。
 宿主连不上中继时按优先级核对：插件配置 `serverUrl` → 设置页保存的地址 → 环境变量 `DRC_SERVER_URL` → 官方默认。
 
+## 单机私网模式（可选）
+
+如果手机已有到电脑的私网路径，可以让插件随 DSH 启停一个单主机中继。默认仍连接原来的托管中继。将以下内容保存为插件状态目录下的 `embedded-relay.json`，然后重启插件。也可通过宿主配置传入同一对象 `embeddedRelay`。
+
+```json
+{
+  "enabled": true,
+  "publicUrl": "wss://desktop.example.net/v06",
+  "port": 8788
+}
+```
+
+服务只监听 `127.0.0.1`。上例需在已有的私网 HTTPS 反代上，把 `/v06` 及其子路径（包括 WebSocket Upgrade）转发给 `127.0.0.1:8788`。或者增加 `"tls": {"certFile": "/path/to/fullchain.pem", "keyFile": "/path/to/private.key"}`，从私网做原始 TCP 转发，例如 `tailscale serve --bg --tcp=443 tcp://127.0.0.1:8788`。不要启用公网转发；`publicUrl` 是手机可达地址，并不要求公网 DNS A 记录。证书续期后重启插件。
+
+手机填写同一个 `publicUrl`，用**小程序内的扫码连接**扫普通配对二维码，再核对双方确认码。本模式不需要微信签码凭据；不改变微信的合法域名策略或配对授权。桌面端仅通过回环连接，进程内主机令牌不对外提供认领。退出 DSH 即停止服务。关闭 `enabled` 并重启可恢复原连接方式。
+
+从独立中继迁移：先备份并停止旧进程，保留相同的 `publicUrl`、宿主身份与通道文件，把原有中继状态文件复制到插件状态目录下的 `embedded-state.json`（仅本人可读写）。不要让两个进程同时写同一个状态文件。
+
 ## 自托管
 
 ```sh
