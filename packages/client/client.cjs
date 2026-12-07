@@ -21,8 +21,11 @@ const errorCopy = {
   unsupported_protocol: '电脑和手机的通信版本不同，请升级后重试',
 };
 
+const {wifiUrl} = require('../protocol/wifi.cjs');
+const {wifiSocket} = require('./wifi-socket.cjs');
 function normalizeUrl(url) {
   const value = typeof url === 'string' ? url.trim() : '';
+  if (wifiUrl(value)) return value;
   if (/^wss:\/\/[A-Za-z0-9.[\]:-]+(?:\/[A-Za-z0-9_./~-]*)?$/.test(value)) return value;
   if (/^ws:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?(?:\/[A-Za-z0-9_./~-]*)?$/.test(value)) return value;
   throw new Error('请输入 wss:// 开头的中继地址');
@@ -323,7 +326,9 @@ function createClient({ socket: openSocket, random, storage, now = Date.now, rec
     limits = null;
     update(attempt ? 'pairing' : 'connecting');
     try {
-      owner.transport = openSocket(url, {
+      const connectSocket = wifiUrl(url) ? (address,events) => wifiSocket(openSocket,random,address,events,
+        attempt ? {id:'invite',key:attempt.wifiKey} : {id:channel.sessionId,key:channel.psk}) : openSocket;
+      owner.transport = connectSocket(url, {
         open() {
           if (connection !== owner) return;
           send({ t: 'hello', role: 'client', protocol: PROTOCOL, clientId,
@@ -380,7 +385,7 @@ function createClient({ socket: openSocket, random, storage, now = Date.now, rec
     return true;
   }
 
-  async function pair(address, code) {
+  async function pair(address, code, wifiKey) {
     const selected = normalizeUrl(address);
     if (typeof code !== 'string' || !TOKEN.test(code)) throw new Error('请输入六位配对码');
     if (dead.has(code)) throw new Error('配对码已失效，请在电脑上刷新后重扫');
@@ -393,7 +398,7 @@ function createClient({ socket: openSocket, random, storage, now = Date.now, rec
     reconnect = undefined;
     currentError('开始新的配对');
     url = selected;
-    attempt = { code, keys, sent: false };
+    attempt = { code, keys, wifiKey, sent: false };
     attempt.timer = setTimeout(() => pairingFailed('network'), 25000);
     boot();
     return true;

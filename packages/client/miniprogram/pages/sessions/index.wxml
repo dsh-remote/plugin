@@ -4,12 +4,13 @@
     <button class="outline theme-button" size="mini" bindtap="onTheme" hover-class="press">{{theme === 'dark' ? '浅色' : '深色'}}</button>
   </view>
 
+  <view class="row between"><text>{{wifiMode ? '同一 Wi-Fi · 局域网' : '远程连接'}}</text><button class="outline" size="mini" bindtap="onSwitchMode">{{wifiMode ? '返回远程连接' : '同一 Wi-Fi'}}</button></view>
   <view class="signal {{linkState}}">
     <view class="row between signal-main">
       <view class="row signal-word"><view class="signal-dot"></view><text>{{linkTitle}}</text></view>
       <button class="signal-settings" size="mini" bindtap="onSettings" aria-label="连接设置" hover-class="press">设置</button>
     </view>
-    <view class="signal-copy">{{linkCopy}}</view>
+    <view class="signal-copy">{{wifiMode && !paired ? '在同一 Wi-Fi 下，扫描 Mac 上的局域网邀请。无需域名或 Tailscale。' : linkCopy}}</view>
     <view class="signal-copy" wx:if="{{lastKnown}}">{{lastKnown}}</view>
     <view wx:if="{{!paired && !demo}}" class="pair-actions">
       <button class="scan" bindtap="onScan" disabled="{{linkState === 'pairing' || linkState === 'verifying'}}" hover-class="press">扫码连接</button>
@@ -54,9 +55,9 @@
     <view class="sheet" catchtap="keepSheet">
       <view class="row between"><text class="section-title">连接设置</text><button class="ghost" size="mini" bindtap="onSettings">关闭</button></view>
       <view class="help quiet">填写电脑远程控制设置中的同一个中继地址。</view>
-      <input class="field" aria-label="中继地址" value="{{relayDraft}}" placeholder="wss://…" bindinput="onRelayInput" />
+      <input wx:if="{{!wifiMode}}" class="field" aria-label="中继地址" value="{{relayDraft}}" placeholder="wss://…" bindinput="onRelayInput" />
       <view wx:if="{{settingsError}}" class="error help">{{settingsError}}</view>
-      <view class="row between"><button class="primary" bindtap="onSaveRelay">保存中继地址</button><button class="danger" wx:if="{{paired}}" bindtap="onUnpair">解除配对</button></view>
+      <view class="row between"><button wx:if="{{!wifiMode}}" class="primary" bindtap="onSaveRelay">保存中继地址</button><button class="danger" wx:if="{{paired}}" bindtap="onUnpair">解除配对</button></view>
     </view>
   </view>
 </view>

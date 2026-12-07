@@ -388,7 +388,7 @@ function createHost({ url, transportUrl = url, hostId, label = 'DSH', token: man
     return stopTask;
   }
 
-  return { start, stop, status, issueCode, getCodeImage, unpairAll, requestDecision: runtime.requestDecision,
+  return { start, stop, status, issueCode, getCodeImage, unpairAll, wifiResumeKey: id => channels.get(id)?.psk, requestDecision: runtime.requestDecision,
     resolveDesktop: runtime.resolveDesktop, emit: runtime.emit };
 }
 

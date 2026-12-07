@@ -97,6 +97,21 @@ function mount(container, inline) {
   }
   figure.append(qr, check);
   panel.append(label, link, wait, toolbar, figure, error, advanced);
+  const wifiPanel=el('details'); const picker=el('select'); picker.setAttribute('aria-label','局域网网卡');
+  const toggleWifi=el('button','开启局域网'); const inviteWifi=el('button','生成 Wi-Fi 邀请'); const forgetWifi=el('button','解除 Wi-Fi 配对');
+  const wifiInfo=el('p'); const wifiQR=el('img');wifiQR.style.display='none';wifiQR.alt='局域网配对邀请';
+  wifiPanel.append(el('summary','同一 Wi-Fi（无需域名）'),el('p','只在可信家庭网络开启。手机和电脑需在同一网段。'),picker,toggleWifi,inviteWifi,forgetWifi,wifiInfo,wifiQR);
+  panel.append(wifiPanel);let wifiState={},wifiImage,wifiExpiry=0,items='';
+  function hideWifiCode(){if(wifiImage)URL.revokeObjectURL(wifiImage);wifiImage=null;wifiQR.removeAttribute('src');wifiQR.style.display='none';}
+  function paintWifi(w){wifiState=w||{};wifiPanel.hidden=!w;if(!w)return;
+    const next=JSON.stringify(w.interfaces);if(items!==next){items=next;picker.replaceChildren();for(const i of w.interfaces){const opt=el('option',i.name+' · '+i.address);opt.value=i.address;picker.append(opt);}}
+    picker.disabled=!!w.url||!!activeButton;toggleWifi.textContent=w.url?'关闭局域网':'开启局域网';toggleWifi.disabled=!!activeButton||!w.url&&!w.interfaces.length;
+    inviteWifi.disabled=!!activeButton||!w.ready||!!w.paired;forgetWifi.hidden=!w.paired;
+    wifiInfo.textContent=w.sas?'核对码 '+w.sas:w.online?'Wi-Fi 手机已连接':w.url?(w.paired?'已配对 · ':'已开启 · ')+w.url:'局域网入口已关闭';
+    if(!w.url||w.paired||Date.now()>=wifiExpiry)hideWifiCode();}
+  toggleWifi.onclick=()=>action(toggleWifi,async()=>{await request('/wifi',wifiState.url?{action:'off'}:{action:'on',address:picker.value});hideWifiCode();});
+  inviteWifi.onclick=()=>action(inviteWifi,async()=>{hideWifiCode();const result=await request('/wifi',{action:'invite'});const blob=await request('/wifi.png');if(inactive)return;wifiExpiry=result.expiresAt;wifiImage=URL.createObjectURL(blob);wifiQR.src=wifiImage;wifiQR.style.display='block';});
+  forgetWifi.onclick=()=>action(forgetWifi,async()=>{if(confirm('只解除 Wi-Fi 配对并关闭局域网入口？远程连接不变。'))await request('/wifi',{action:'unpair'});});
   let objectUrl;
   let previousUrl;
   let expiry = 0;
@@ -116,6 +131,7 @@ function mount(container, inline) {
 
   function paint(state) {
     if (inactive) return;
+    paintWifi(state.wifi);
     const serverUrl = state.serverUrl || '';
     online = state.state === 'online';
     const titles = { online: state.onlinePhones ? '手机已连接' : state.paired ? '手机暂时离线' : '电脑已上线，等待配对',
@@ -249,6 +265,7 @@ function mount(container, inline) {
   const timer = setInterval(update, 1500);
   return () => {
     inactive = true;
+    hideWifiCode();
     clearInterval(timer);
     clearCode();
     detach();

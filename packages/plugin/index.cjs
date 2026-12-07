@@ -24,6 +24,7 @@ function apply(ctx, config = {}) {
   let embedded;
   let host;
   let hostId;
+  let wifi;
   let settings = read(configFile) || {};
   let routeCleanup;
   let stopped = false;
@@ -34,7 +35,7 @@ function apply(ctx, config = {}) {
   const state = () => {
     const snapshot = host?.status() || { state: 'offline', relay: 'offline', serverUrl: serverUrl(), version,
       relayProblem: serverUrl() ? '中继暂不可用' : '请配置中继地址', paired: 0, onlinePhones: 0, waiting: 0, sas: '' };
-    return { ...snapshot, tokenConfigured: !!configuredToken(), serverLocked: embeddedMode || !!config.serverUrl };
+    return { ...snapshot, wifi: wifi?.status(), tokenConfigured: !!configuredToken(), serverLocked: embeddedMode || !!config.serverUrl };
   };
 
   async function restart() {
@@ -63,6 +64,7 @@ function apply(ctx, config = {}) {
     try {
       routeCleanup = registerRoutes(web, {
         status: state,
+        wifi: patch => wifi.action(patch), wifiImage: () => wifi.image(),
         issueCode: () => requireHost().issueCode(),
         getCodeImage: (code) => requireHost().getCodeImage(code),
         unpair: () => requireHost().unpairAll(),
@@ -97,6 +99,7 @@ function apply(ctx, config = {}) {
     if (stopped) return;
     stopped = true;
     routeCleanup?.();
+    void wifi?.stop().catch(() => {});
     for (const off of disposers.splice(0)) { try { off(); } catch {} }
     void Promise.resolve(host?.stop()).catch(() => {}).then(() => embedded?.close()).catch(() => {});
   }
@@ -105,6 +108,7 @@ function apply(ctx, config = {}) {
     const old = read(idFile);
     hostId = config.hostId || old?.hostId || 'drc-' + randomBytes(12).toString('hex');
     if (!old || old.hostId !== hostId) write(idFile, { hostId });
+    wifi = require('./wifi-mode.cjs').wifiMode(ctx,stateDir,hostId,config,log);
     mount(service(ctx, 'webServer'));
     if (!routeCleanup && typeof ctx.inject === 'function') {
       const off = ctx.inject(['webServer'], (scoped) => mount(service(scoped || ctx, 'webServer')));
@@ -112,7 +116,10 @@ function apply(ctx, config = {}) {
     }
     for (const [type, kind] of [['approval/request', 'permission'], ['user-questions/request', 'question']]) {
       try {
-        const off = ctx.on?.(type, (request, next) => host ? participate(host, kind, request, next) : next?.(),
+        const off = ctx.on?.(type, (request, next) => {
+          const active = wifi?.host?.status().onlinePhones ? wifi.host : host;
+          return active ? participate(active, kind, request, next) : next?.();
+        },
           { global: true, prepend: true });
         if (typeof off === 'function') disposers.push(off);
       } catch { log('宿主未提供 ' + type); }

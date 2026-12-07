@@ -46,7 +46,10 @@ function random(length) {
 App({
   onLaunch(options) {
     this.entry = options || {};
-    this.client = createClient({ storage, socket, random });
+    const local = {read:k=>storage.read('wifi.'+k),write:(k,v)=>storage.write('wifi.'+k,v),remove:k=>storage.remove('wifi.'+k)};
+    this.clients = {remote:createClient({storage,socket,random}),wifi:createClient({storage:local,socket,random})};
+    this.mode = storage.read('drc.connection.mode') === 'wifi' ? 'wifi' : 'remote';
+    this.client = this.clients[this.mode];
     this.settings = { url: this.client.snapshot().url || storage.read('drc.v06.relay-url') || config.relayUrl,
       theme: storage.read('drc.v06.theme') === 'dark' ? 'dark' : 'light' };
   },
@@ -55,6 +58,12 @@ App({
     if (!sceneToken(this.entry) && this.client.snapshot().paired) {
       void this.client.connect().catch((error) => this.toast(error.message));
     }
+  },
+  switchMode() {
+    this.client.disconnect(); this.mode = this.mode === 'wifi' ? 'remote' : 'wifi';
+    storage.write('drc.connection.mode',this.mode); this.client=this.clients[this.mode];
+    this.settings.url=this.mode==='remote' ? this.client.snapshot().url || storage.read('drc.v06.relay-url') || config.relayUrl : '';
+    wx.reLaunch({url:'/pages/sessions/index', success:()=>{void this.client.connect().catch(e=>this.toast(e.message));}});
   },
   setRelay(value) {
     const url = normalizeUrl(value);

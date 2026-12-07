@@ -1,6 +1,6 @@
 'use strict';
 
-const { createPairingUI, selectSessions } = require('../../core.js');
+const { createPairingUI, selectSessions, invitation } = require('../../core.js');
 
 function demoSessions() {
   const now = Date.now();
@@ -34,6 +34,7 @@ Page({
   onLoad() {
     const app = getApp();
     this.app = app;
+    this.setData({wifiMode:app.mode==='wifi'});
     this.client = app.client;
     this.pairUI = createPairingUI({
       pair: (token) => {
@@ -86,10 +87,19 @@ Page({
     if (!demo && state.offer) void this.pairUI.grant(state.offer);
   },
 
+  onSwitchMode() {this.app.switchMode();},
+  async scanResult(result) {
+    const v=invitation(result.result);
+    if(!this.data.wifiMode) {if(v) throw Error('请先点「同一 Wi-Fi」再扫描'); return this.pairUI.scan(result);}
+    if(!v)throw Error('请选择 Mac 上的「同一 Wi-Fi」并扫描局域网邀请');
+    if(this.client.snapshot().paired)throw Error('已有 Wi-Fi 配对，不会自动替换');
+    const accepted=await new Promise((resolve,reject)=>wx.showModal({title:'连接这台电脑？',content:v.name+'\n'+v.url+'\n仅在同一 Wi-Fi 上可用。',confirmText:'连接',success:r=>resolve(r.confirm),fail:reject}));
+    if(accepted)await this.client.pair(v.url,v.code,v.key);
+  },
   onScan() {
     wx.scanCode({
       onlyFromCamera: false,
-      success: (result) => this.pairUI.scan(result).catch((error) => this.app.toast(error.message)),
+      success: (result) => this.scanResult(result).catch((error) => this.app.toast(error.message)),
       fail: (error) => { if (!/cancel/i.test(error.errMsg || '')) this.app.toast('未扫到微信码，请对准电脑上的小程序码'); },
     });
   },
