@@ -10,7 +10,7 @@ const { createRelay } = require('../relay/index.cjs');
 
 // Only expose loopback. The operator decides which private interface can reach it.
 // Socket binding and host authentication never depend on the advertised DNS name.
-async function startEmbedded(config, stateDir) {
+async function startEmbedded(config, stateDir, privateUpgrade) {
   const url = new URL(config.publicUrl);
   if (url.protocol !== 'wss:' || url.username || url.password || url.search || url.hash ||
       !['/', '/v06'].includes(url.pathname)) throw new Error('Expected a private wss:// endpoint with path / or /v06');
@@ -21,6 +21,7 @@ async function startEmbedded(config, stateDir) {
   const token = randomBytes(32).toString('hex');
   const relay = createRelay({ bind: '127.0.0.1', port: secure ? 0 : port, masterToken: token, singleHost: true,
     stateFile: join(stateDir, 'embedded-state.json'),
+    privateUpgrade: config.tailnet === true ? privateUpgrade : undefined,
     miniProgramCode: async code => ({ contentType: 'image/png', body: await QRCode.toBuffer(code, { margin: 4 }) }) });
   const local = await relay.start();
   if (!secure) return { token, transportUrl: local.ws, close: () => relay.close() };

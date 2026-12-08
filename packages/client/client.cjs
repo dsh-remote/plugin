@@ -21,8 +21,8 @@ const errorCopy = {
   unsupported_protocol: '电脑和手机的通信版本不同，请升级后重试',
 };
 
-const {wifiUrl} = require('../protocol/wifi.cjs');
-const {wifiSocket} = require('./wifi-socket.cjs');
+const {wifiUrl,tailUrl,privateRoutes} = require('../protocol/wifi.cjs');
+const {privateSocket} = require('./private-socket.cjs');
 function normalizeUrl(url) {
   const value = typeof url === 'string' ? url.trim() : '';
   if (wifiUrl(value)) return value;
@@ -31,7 +31,7 @@ function normalizeUrl(url) {
   throw new Error('请输入 wss:// 开头的中继地址');
 }
 
-function createClient({ socket: openSocket, random, storage, now = Date.now, reconnectDelay = 500, commandTimeout = 10000 }) {
+function createClient({ socket: openSocket, random, storage, migrationTail = '', now = Date.now, reconnectDelay = 500, commandTimeout = 10000 }) {
   const listeners = new Set();
   const requests = new Map();
   const pending = new Map();
@@ -62,7 +62,7 @@ function createClient({ socket: openSocket, random, storage, now = Date.now, rec
   let notify = null;
   let state = channel ? 'offline' : 'unpaired';
   let problem = '';
-  let connection;
+  let connection, selectedPath = '';
   let reconnect;
   let delay = reconnectDelay;
   let attempt;
@@ -82,7 +82,7 @@ function createClient({ socket: openSocket, random, storage, now = Date.now, rec
   }
 
   function snapshot() {
-    return { state, problem, sessions, pending: [...pending.values()], limits, summary, notify, recordedAt, url,
+    return { state, problem, selectedPath, sessions, pending: [...pending.values()], limits, summary, notify, recordedAt, url,
       paired: !!channel, hostId: channel?.hostId, offer: offer ? { id: offer.id, sas: offer.sas } : null };
   }
 
@@ -145,6 +145,7 @@ function createClient({ socket: openSocket, random, storage, now = Date.now, rec
     clearTimeout(probeTimer);
     const old = connection;
     connection = undefined;
+    selectedPath = '';
     transportReady = false;
     old?.transport?.close();
   }
@@ -225,16 +226,25 @@ function createClient({ socket: openSocket, random, storage, now = Date.now, rec
   function pairingFailed(reason) {
     const code = attempt?.code;
     if (['invalid_or_expired', 'already_used'].includes(reason)) rememberCode(code);
+    const lastStage = reason === 'network' && attempt?.wifiStage;
     const consumed = !!attempt?.sessionId;
     clearAttempt();
     if (consumed) removeChannel();
     closeSocket();
     if (channel) { url = channel.url; scheduleReconnect(); }
-    update(channel ? 'offline' : 'unpaired', errorCopy[reason] || '配对已中断，请重试');
+    update(channel ? 'offline' : 'unpaired', lastStage ? '配对中断，最后阶段：' + lastStage : errorCopy[reason] || '配对已中断，请重试');
   }
 
   function handle(frame) {
     if (!frame || typeof frame.t !== 'string') return;
+    if (frame.t === 'private.routes' && selectedPath) {
+      const routes=privateRoutes(frame);
+      if (routes.lan || routes.tail) {
+        if (attempt) attempt.routes=routes;
+        else if (channel) {channel.routes=routes;flush();}
+      }
+      return;
+    }
     if (frame.t === 'hello-ok') {
       if (frame.protocol !== PROTOCOL || frame.role !== 'client') return;
       clearTimeout(handshakeTimer);
@@ -326,9 +336,13 @@ function createClient({ socket: openSocket, random, storage, now = Date.now, rec
     limits = null;
     update(attempt ? 'pairing' : 'connecting');
     try {
-      const connectSocket = wifiUrl(url) ? (address,events) => wifiSocket(openSocket,random,address,events,
+      const isPrivate=wifiUrl(url)||tailUrl(url);
+      const routes=attempt?.routes || channel?.routes || privateRoutes({lan:url,tail:tailUrl(url)?url:migrationTail});
+      const connectSocket = isPrivate ? (_address,events) => privateSocket(openSocket,random,routes,events,
         attempt ? {id:'invite',key:attempt.wifiKey} : {id:channel.sessionId,key:channel.psk}) : openSocket;
       owner.transport = connectSocket(url, {
+        selected(path) {if(connection===owner)selectedPath=path;},
+        stage(text) { if (connection === owner && attempt) attempt.wifiStage = text; },
         open() {
           if (connection !== owner) return;
           send({ t: 'hello', role: 'client', protocol: PROTOCOL, clientId,
@@ -385,7 +399,7 @@ function createClient({ socket: openSocket, random, storage, now = Date.now, rec
     return true;
   }
 
-  async function pair(address, code, wifiKey) {
+  async function pair(address, code, wifiKey, tail) {
     const selected = normalizeUrl(address);
     if (typeof code !== 'string' || !TOKEN.test(code)) throw new Error('请输入六位配对码');
     if (dead.has(code)) throw new Error('配对码已失效，请在电脑上刷新后重扫');
@@ -398,7 +412,7 @@ function createClient({ socket: openSocket, random, storage, now = Date.now, rec
     reconnect = undefined;
     currentError('开始新的配对');
     url = selected;
-    attempt = { code, keys, wifiKey, sent: false };
+    attempt = { code, keys, wifiKey, routes: wifiKey ? privateRoutes({lan:address,tail:tail||address}) : undefined, sent: false, wifiStage: wifiUrl(url) ? 'W0：尚未建立 WebSocket' : null };
     attempt.timer = setTimeout(() => pairingFailed('network'), 25000);
     boot();
     return true;
@@ -407,7 +421,7 @@ function createClient({ socket: openSocket, random, storage, now = Date.now, rec
   function confirm(id) {
     if (!offer || offer.id !== id || !attempt?.sessionId) return false;
     clearTimeout(flushTimer);
-    const replacement = { url, sessionId: attempt.sessionId, hostId: attempt.hostId, psk: offer.psk, clientId, relaySeq: 0 };
+    const replacement = { url, ...(attempt.routes ? {routes:attempt.routes}:{}), sessionId: attempt.sessionId, hostId: attempt.hostId, psk: offer.psk, clientId, relaySeq: 0 };
     if (!write(PAIRING_KEY, replacement)) {
       update('verifying', '无法保存配对，请释放手机存储后再试');
       return false;

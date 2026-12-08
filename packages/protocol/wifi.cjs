@@ -13,6 +13,14 @@ function wifiUrl(url) {
   const m = typeof url === 'string' && /^ws:\/\/([\d.]+):([1-9]\d{0,4})\/wifi-v1$/.exec(url);
   return !!m && privateIP(m[1]) && Number(m[2]) <= 65535;
 }
+function tailUrl(url) {
+  return typeof url === 'string' && url.length < 260 && /^wss:\/\/(?:(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)\.)+[a-z][a-z0-9-]*\/v06\/private-v1$/i.test(url);
+}
+function privateRoutes(value) {
+  const lan = wifiUrl(value?.lan) ? value.lan : '';
+  const tail = tailUrl(value?.tail) ? value.tail : '';
+  return {lan, tail};
+}
 function invitation(raw, now = Date.now()) {
   if (typeof raw !== 'string' || raw.length > 750 || !raw.startsWith('DSH-WIFI:')) return null;
   let v;
@@ -21,7 +29,8 @@ function invitation(raw, now = Date.now()) {
   } catch {}
   if (
     v?.v !== 1 ||
-    !wifiUrl(v.url) ||
+    !(wifiUrl(v.url) || tailUrl(v.url)) ||
+    (v.tail !== undefined && !tailUrl(v.tail)) ||
     !/^[0-9]{6}$/.test(v.code) ||
     typeof v.key !== 'string' ||
     !/^[A-Za-z0-9+/]{43}=$/.test(v.key) ||
@@ -35,4 +44,4 @@ function invitation(raw, now = Date.now()) {
     throw new Error('局域网邀请无效或已过期，请在电脑上重新生成');
   return v;
 }
-module.exports = { privateIP, wifiUrl, invitation };
+module.exports = { privateIP, wifiUrl, tailUrl, privateRoutes, invitation };

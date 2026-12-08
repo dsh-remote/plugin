@@ -34,7 +34,7 @@ Page({
   onLoad() {
     const app = getApp();
     this.app = app;
-    this.setData({wifiMode:app.mode==='wifi'});
+    this.setData({wifiMode:app.mode==='wifi', wifiProbeUrl: app.lastWifiUrl || require('../../runtime-config.js').wifiProbeUrl || ''});
     this.client = app.client;
     this.pairUI = createPairingUI({
       pair: (token) => {
@@ -80,6 +80,7 @@ Page({
     const link = demo ? ['演示会话', '这里的操作不会发送到电脑'] : LINK[state.state] || LINK.offline;
     this.setData({
       ...view, theme: this.app.settings.theme, relayDraft: this.data.settingsOpen ? this.data.relayDraft : this.app.settings.url,
+      privatePath:state.selectedPath ? (state.selectedPath.startsWith('wss:')?'Tailscale':'局域网') : '',
       paired: state.paired, linkState: demo ? 'online' : state.state, linkTitle: link[0], linkCopy: link[1],
       problem: state.problem, lastKnown: time ? '最后同步于 ' + time : '',
       notifyAvailable: !!state.notify && !this.data.notificationBooked,
@@ -87,14 +88,22 @@ Page({
     if (!demo && state.offer) void this.pairUI.grant(state.offer);
   },
 
+  onWifiAddress(e) {this.setData({wifiProbeUrl:e.detail.value.trim(),wifiProbeResult:''});},
+  async onWifiProbe() {
+    if (this.data.wifiBusy) return;
+    this.setData({wifiBusy:true,wifiProbeResult:'正在检测…'});
+    try { this.setData({wifiProbeResult:await this.app.testWifi(this.data.wifiProbeUrl)}); }
+    finally { this.setData({wifiBusy:false}); }
+  },
   onSwitchMode() {this.app.switchMode();},
   async scanResult(result) {
     const v=invitation(result.result);
-    if(!this.data.wifiMode) {if(v) throw Error('请先点「同一 Wi-Fi」再扫描'); return this.pairUI.scan(result);}
-    if(!v)throw Error('请选择 Mac 上的「同一 Wi-Fi」并扫描局域网邀请');
-    if(this.client.snapshot().paired)throw Error('已有 Wi-Fi 配对，不会自动替换');
-    const accepted=await new Promise((resolve,reject)=>wx.showModal({title:'连接这台电脑？',content:v.name+'\n'+v.url+'\n仅在同一 Wi-Fi 上可用。',confirmText:'连接',success:r=>resolve(r.confirm),fail:reject}));
-    if(accepted)await this.client.pair(v.url,v.code,v.key);
+    if(!this.data.wifiMode) {if(v) throw Error('请先选择「私网自动连接」再扫描'); return this.pairUI.scan(result);}
+    if(!v)throw Error('请选择 Mac 上的「私网配对」并扫描邀请');
+    this.app.lastWifiUrl=v.url; this.setData({wifiProbeUrl:v.url});
+    if(this.client.snapshot().paired)throw Error('已有私网配对，不会自动替换');
+    const accepted=await new Promise((resolve,reject)=>wx.showModal({title:'连接这台电脑？',content:v.name+'\n'+[v.url,v.tail!==v.url?v.tail:''].filter(Boolean).join('\n')+'\n'+(v.tail?'局域网优先，不可达时尝试 Tailscale。':'仅配置了局域网。'),confirmText:'连接',success:r=>resolve(r.confirm),fail:reject}));
+    if(accepted)await this.client.pair(v.url,v.code,v.key,v.tail);
   },
   onScan() {
     wx.scanCode({

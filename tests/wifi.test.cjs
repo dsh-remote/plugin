@@ -66,21 +66,31 @@ test(
       },
     });
     let lan, phone;
+    const tail='wss://desktop.private.test/v06/private-v1';
+    const ingress=createRelay({singleHost:true,masterToken,privateUpgrade:(r,s,h)=>lan.upgrade(r,s,h)});
+    const ingressLocal=await ingress.start();
+    let offlineLan=false;const dials=[];
     t.after(async () => {
       phone?.disconnect();
       await lan?.close();
+      await ingress.close();
       await host.stop();
       await relay.close();
     });
     await host.start();
     await until(() => host.status().state === 'online', 'host');
-    lan = await listenWifi({ address, backend: local.ws, host, label: 'Fixture', port: 0 });
+    lan = await listenWifi({ address, backend: local.ws, host, label: 'Fixture', tail, port: 0 });
     const image = PNG.sync.read((await lan.image()).body);
     const v = invitation(jsQR(new Uint8ClampedArray(image.data), image.width, image.height).data);
     const store = memoryStore();
-    const fresh = () => createClient({ socket: nodeSocket, random, storage: store, reconnectDelay: 40 });
+    const fresh = () => createClient({ socket:(url,e)=>{
+      dials.push(url);
+      if (offlineLan && url===v.url) return {send:()=>false,close(){}}; // silent drop, not an instant refusal
+      return nodeSocket(url===tail?ingressLocal.ws+'/v06/private-v1':url,e);
+    }, random, storage: store, reconnectDelay: 40 });
     phone = fresh();
-    await phone.pair(v.url, v.code, v.key);
+    assert.equal(v.tail,tail);
+    await phone.pair(v.url, v.code, v.key); // legacy pairing; discovers tail only after authentication
     const o = await until(() => phone.snapshot().offer, 'offer');
     assert.equal(o.sas, host.status().sas);
     assert.equal(phone.confirm(o.id), true);
@@ -91,5 +101,13 @@ test(
     phone = fresh();
     await phone.connect();
     await until(() => host.status().onlinePhones === 1, 'cold resume');
+    assert.equal(phone.snapshot().selectedPath,v.url);
+    phone.disconnect(); await until(()=>host.status().onlinePhones===0,'second disconnect');
+    offlineLan=true; dials.length=0; phone=fresh(); await phone.connect();
+    await until(()=>host.status().onlinePhones===1,'automatic fallback via private Upgrade');
+    assert.deepEqual(dials,[v.url,tail]);assert.equal(phone.snapshot().selectedPath,tail);assert.equal(host.status().paired,1);
+    phone.disconnect();await until(()=>host.status().onlinePhones===0,'tail disconnected');offlineLan=false;
+    phone=fresh();await phone.connect();await until(()=>host.status().onlinePhones===1,'LAN preferred again');
+    assert.equal(phone.snapshot().selectedPath,v.url);
   },
 );

@@ -5,7 +5,7 @@ const { randomBytes } = require('node:crypto');
 const { once } = require('node:events');
 const { WebSocket, WebSocketServer } = require('ws');
 const QRCode = require('qrcode');
-const { privateIP } = require('../protocol/wifi.cjs');
+const { privateIP, tailUrl } = require('../protocol/wifi.cjs');
 const { records } = require('../protocol/wifi-record.cjs');
 const { CONVERSATION, MAX_FRAME } = require('../protocol/wire.cjs');
 
@@ -24,9 +24,10 @@ function sameNetwork(ip, item) {
     (bits(ip) & bits(item.netmask)) === (bits(item.address) & bits(item.netmask))
   );
 }
-async function listenWifi({ address, backend, host, label, port = 18796 }) {
+async function listenWifi({ address, backend, host, label, tail = '', port = 18796 }) {
+  if (tail && !tailUrl(tail)) throw Error('无效的 Tailscale WSS 入口');
   const item = interfaces().find((x) => x.address === address);
-  if (!item) throw Error('请选择这台电脑当前的局域网 IPv4 地址');
+  if (!item && (address || !tail)) throw Error('请选择这台电脑当前的局域网 IPv4 地址');
   const front = http.createServer({ headersTimeout: 5000, requestTimeout: 5000 }, (_q, r) => {
     r.writeHead(404);
     r.end();
@@ -39,7 +40,7 @@ async function listenWifi({ address, backend, host, label, port = 18796 }) {
     if (
       closing ||
       q.url !== '/wifi-v1' ||
-      !sameNetwork(s.remoteAddress, item) ||
+      !visibleLan() || !sameNetwork(s.remoteAddress, item) ||
       wss.clients.size >= 8 ||
       q.headers.host !== address + ':' + front.address().port
     )
@@ -64,7 +65,7 @@ async function listenWifi({ address, backend, host, label, port = 18796 }) {
         if (binary) throw Error();
         if (!crypto) {
           if (raw.length > 500) throw Error();
-          const { id, b, proof } = JSON.parse(String(raw));
+          const { id, b, proof, routes } = JSON.parse(String(raw));
           const fresh = typeof id === 'string' && invite && id === 'invite' && Date.now() < invite.until;
           const secret = fresh
             ? invite.key
@@ -84,6 +85,7 @@ async function listenWifi({ address, backend, host, label, port = 18796 }) {
             if (ws.readyState !== 1) return upstream.terminate();
             clearTimeout(timer);
             ws.send(crypto.send('ready'));
+            if (routes === 1) ws.send(crypto.send(JSON.stringify({t:'private.routes',lan:visibleLan(),tail})));
           });
           upstream.on('message', (data) => {
             if (ws.readyState === 1 && ws.bufferedAmount < 4 * MAX_FRAME) ws.send(crypto.send(String(data)));
@@ -103,19 +105,27 @@ async function listenWifi({ address, backend, host, label, port = 18796 }) {
       }
     });
   });
-  front.listen(port, address);
-  await once(front, 'listening');
-  const url = 'ws://' + address + ':' + front.address().port + '/wifi-v1';
+  if (item) { front.listen(port, address); await once(front, 'listening'); }
+  function visibleLan() {
+    return front.listening && interfaces().some(i => i.name === item.name && i.address === address && i.netmask === item.netmask)
+      ? 'ws://' + address + ':' + front.address().port + '/wifi-v1' : '';
+  }
   return {
-    url,
+    get url(){ return visibleLan(); },
+    upgrade(req,socket,head) {
+      if (!tail || closing || req.url !== '/v06/private-v1' || wss.clients.size >= 8) return socket.destroy();
+      wss.handleUpgrade(req,socket,head,ws=>wss.emit('connection',ws));
+    },
     async image() {
       if (host.status().paired)
         throw Error('这台电脑已通过 Wi-Fi 配对。要更换手机，请先在电脑上解除 Wi-Fi 配对。');
+      const url=visibleLan() || tail;
+      if (!url) throw Error('局域网地址已变，请重新选择网卡');
       const { token, expiresAt } = await host.issueCode();
       const next = {
         v: 1,
         name: label,
-        url,
+        url, ...(tail ? {tail} : {}),
         hostId: host.status().hostId,
         code: token,
         until: expiresAt,
@@ -131,7 +141,7 @@ async function listenWifi({ address, backend, host, label, port = 18796 }) {
       for (const ws of wss.clients) ws.terminate();
       wss.close();
       front.closeAllConnections();
-      return new Promise((r) => front.close(r));
+      return front.listening ? new Promise((r) => front.close(r)) : Promise.resolve();
     },
   };
 }

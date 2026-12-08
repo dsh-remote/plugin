@@ -394,6 +394,9 @@ function createRelay(options = {}) {
   });
   const websocket = new WebSocketServer({ noServer: true, maxPayload: MAX_FRAME, perMessageDeflate: false });
   server.on('upgrade', (req, socket, head) => {
+    if (!closing && req.url === '/v06/private-v1' && options.privateUpgrade) {
+      return options.privateUpgrade(req, socket, head);
+    }
     if (closing || !['/', '/v05', '/v06'].includes(req.url?.split('?')[0]) || websocket.clients.size >= 10000) {
       socket.destroy();
       return;

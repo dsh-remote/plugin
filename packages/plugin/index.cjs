@@ -43,7 +43,7 @@ function apply(ctx, config = {}) {
     host = null;
     if (stopped || !serverUrl()) return;
     if (embeddedMode && !embedded) {
-      embedded = await require('./embedded.cjs').startEmbedded(embeddedConfig, stateDir);
+      embedded = await require('./embedded.cjs').startEmbedded(embeddedConfig, stateDir, (req,socket,head) => wifi.upgrade(req,socket,head));
       if (stopped) { await embedded.close(); embedded = null; return; }
     }
     const kernel = createKernel(ctx, { newSessionCwd: config.newSessionCwd || process.env.DRC_NEW_SESSION_CWD, stateDir, log });
@@ -108,7 +108,8 @@ function apply(ctx, config = {}) {
     const old = read(idFile);
     hostId = config.hostId || old?.hostId || 'drc-' + randomBytes(12).toString('hex');
     if (!old || old.hostId !== hostId) write(idFile, { hostId });
-    wifi = require('./wifi-mode.cjs').wifiMode(ctx,stateDir,hostId,config,log);
+    wifi = require('./wifi-mode.cjs').wifiMode(ctx,stateDir,hostId,config,log,embeddedMode && embeddedConfig.tailnet === true ? new URL('/v06/private-v1',embeddedConfig.publicUrl).href : '');
+    void wifi.restore().catch(() => log('请在私网连接面板重新选择入口'));
     mount(service(ctx, 'webServer'));
     if (!routeCleanup && typeof ctx.inject === 'function') {
       const off = ctx.inject(['webServer'], (scoped) => mount(service(scoped || ctx, 'webServer')));

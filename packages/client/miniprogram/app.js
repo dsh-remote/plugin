@@ -1,6 +1,6 @@
 'use strict';
 
-const { createClient, normalizeUrl, sceneToken } = require('./core.js');
+const { createClient, normalizeUrl, sceneToken, probeWifi } = require('./core.js');
 const config = require('./runtime-config.js');
 const systemTheme = require('./theme-native.js');
 
@@ -47,9 +47,15 @@ App({
   onLaunch(options) {
     this.entry = options || {};
     const local = {read:k=>storage.read('wifi.'+k),write:(k,v)=>storage.write('wifi.'+k,v),remove:k=>storage.remove('wifi.'+k)};
-    this.clients = {remote:createClient({storage,socket,random}),wifi:createClient({storage:local,socket,random})};
-    this.mode = storage.read('drc.connection.mode') === 'wifi' ? 'wifi' : 'remote';
+    this.clients = {remote:createClient({storage,socket,random}),wifi:createClient({storage:local,socket,random,migrationTail:config.privateTailUrl})};
+    const previous=storage.read('drc.connection.mode');
+    this.mode=(previous==='wifi'||(!previous&&this.clients.wifi.snapshot().paired))?'wifi':'remote';
     this.client = this.clients[this.mode];
+    let network='';
+    wx.onNetworkStatusChange?.(e=>{
+      if(e.networkType===network)return;network=e.networkType;
+      if(this.mode==='wifi' && this.client.snapshot().paired){this.client.disconnect();if(e.isConnected)void this.client.connect().catch(err=>this.toast(err.message));}
+    });
     this.settings = { url: this.client.snapshot().url || storage.read('drc.v06.relay-url') || config.relayUrl,
       theme: storage.read('drc.v06.theme') === 'dark' ? 'dark' : 'light' };
   },
@@ -59,6 +65,7 @@ App({
       void this.client.connect().catch((error) => this.toast(error.message));
     }
   },
+  testWifi(url) { return probeWifi(socket, url); },
   switchMode() {
     this.client.disconnect(); this.mode = this.mode === 'wifi' ? 'remote' : 'wifi';
     storage.write('drc.connection.mode',this.mode); this.client=this.clients[this.mode];
