@@ -19,29 +19,37 @@ function apply(ctx, config = {}) {
   const stateDir = config.stateDir || process.env.DRC_STATE_DIR || join(homedir(), '.dsh', 'dsh-remote-control-v06');
   const configFile = join(stateDir, 'settings.json');
   const idFile = join(stateDir, 'identity.json');
+  const embeddedConfig = config.embeddedRelay || read(join(stateDir, 'embedded-relay.json'));
+  const embeddedMode = embeddedConfig?.enabled === true;
+  let embedded;
   let host;
   let hostId;
+  let wifi;
   let settings = read(configFile) || {};
   let routeCleanup;
   let stopped = false;
   let change = Promise.resolve();
 
-  const serverUrl = () => config.serverUrl || settings.serverUrl || process.env.DRC_SERVER_URL || 'wss://drc.provid.cc/v06';
+  const serverUrl = () => embeddedMode ? embeddedConfig.publicUrl : config.serverUrl || settings.serverUrl || process.env.DRC_SERVER_URL || 'wss://drc.provid.cc/v06';
   const configuredToken = () => config.hostToken || settings.hostToken || process.env.DRC_HOST_TOKEN || '';
   const state = () => {
     const snapshot = host?.status() || { state: 'offline', relay: 'offline', serverUrl: serverUrl(), version,
       relayProblem: serverUrl() ? '中继暂不可用' : '请配置中继地址', paired: 0, onlinePhones: 0, waiting: 0, sas: '' };
-    return { ...snapshot, tokenConfigured: !!configuredToken(), serverLocked: !!config.serverUrl };
+    return { ...snapshot, wifi: wifi?.status(), tokenConfigured: !!configuredToken(), serverLocked: embeddedMode || !!config.serverUrl };
   };
 
   async function restart() {
     await host?.stop();
     host = null;
     if (stopped || !serverUrl()) return;
+    if (embeddedMode && !embedded) {
+      embedded = await require('./embedded.cjs').startEmbedded(embeddedConfig, stateDir, (req,socket,head) => wifi.upgrade(req,socket,head));
+      if (stopped) { await embedded.close(); embedded = null; return; }
+    }
     const kernel = createKernel(ctx, { newSessionCwd: config.newSessionCwd || process.env.DRC_NEW_SESSION_CWD, stateDir, log });
     const awake = createAwake({ enabled: config.keepAwake?.enabled !== false, idleReleaseSec: config.keepAwake?.idleReleaseSec ?? 300,
       report: (status) => host?.emit({ t: 'ev.keep_awake_state', ...status }) });
-    host = createHost({ url: serverUrl(), token: configuredToken(), hostId, kernel, stateDir, awake, log,
+    host = createHost({ url: serverUrl(), transportUrl: embedded?.transportUrl, token: embedded?.token || configuredToken(), hostId, kernel, stateDir, awake, log,
       label: config.hostLabel || 'DSH' });
     await host.start();
   }
@@ -56,6 +64,7 @@ function apply(ctx, config = {}) {
     try {
       routeCleanup = registerRoutes(web, {
         status: state,
+        wifi: patch => wifi.action(patch), wifiImage: () => wifi.image(),
         issueCode: () => requireHost().issueCode(),
         getCodeImage: (code) => requireHost().getCodeImage(code),
         unpair: () => requireHost().unpairAll(),
@@ -63,7 +72,7 @@ function apply(ctx, config = {}) {
           const task = change.then(async () => {
             const next = { ...settings };
             if ('serverUrl' in patch) {
-              if (config.serverUrl) throw new Error('中继地址由宿主配置固定');
+              if (embeddedMode || config.serverUrl) throw new Error('中继地址由宿主配置固定');
               if (typeof patch.serverUrl !== 'string' || patch.serverUrl.length > 512) throw new Error('中继地址无效');
               const value = patch.serverUrl.trim();
               if (value) httpEndpoint(value, '/healthz');
@@ -90,14 +99,17 @@ function apply(ctx, config = {}) {
     if (stopped) return;
     stopped = true;
     routeCleanup?.();
+    void wifi?.stop().catch(() => {});
     for (const off of disposers.splice(0)) { try { off(); } catch {} }
-    void host?.stop().catch(() => {});
+    void Promise.resolve(host?.stop()).catch(() => {}).then(() => embedded?.close()).catch(() => {});
   }
 
   try {
     const old = read(idFile);
     hostId = config.hostId || old?.hostId || 'drc-' + randomBytes(12).toString('hex');
     if (!old || old.hostId !== hostId) write(idFile, { hostId });
+    wifi = require('./wifi-mode.cjs').wifiMode(ctx,stateDir,hostId,config,log,embeddedMode && embeddedConfig.tailnet === true ? new URL('/v06/private-v1',embeddedConfig.publicUrl).href : '');
+    void wifi.restore().catch(() => log('请在私网连接面板重新选择入口'));
     mount(service(ctx, 'webServer'));
     if (!routeCleanup && typeof ctx.inject === 'function') {
       const off = ctx.inject(['webServer'], (scoped) => mount(service(scoped || ctx, 'webServer')));
@@ -105,7 +117,10 @@ function apply(ctx, config = {}) {
     }
     for (const [type, kind] of [['approval/request', 'permission'], ['user-questions/request', 'question']]) {
       try {
-        const off = ctx.on?.(type, (request, next) => host ? participate(host, kind, request, next) : next?.(),
+        const off = ctx.on?.(type, (request, next) => {
+          const active = wifi?.host?.status().onlinePhones ? wifi.host : host;
+          return active ? participate(active, kind, request, next) : next?.();
+        },
           { global: true, prepend: true });
         if (typeof off === 'function') disposers.push(off);
       } catch { log('宿主未提供 ' + type); }

@@ -36,6 +36,10 @@ function registerRoutes(web, app) {
       res.writeHead(200, { 'content-type': image.contentType, 'cache-control': 'no-store' });
       res.end(image.body);
     }],
+    ['/wifi', 'POST', async (req,res) => json(res,200,await app.wifi(await object(req)))],
+    ['/wifi.png', 'GET', async (_req,res) => {
+      const image=app.wifiImage(); res.writeHead(200,{'content-type':'image/png','cache-control':'no-store'}); res.end(image);
+    }],
     ['/unpair', 'POST', async (_req, res) => {
       code = undefined;
       json(res, 200, { unpaired: await app.unpair() });
@@ -66,7 +70,7 @@ function registerRoutes(web, app) {
           return;
         }
         if (!methods.split('|').includes(req.method)) return json(res, 405, { error: '请求方法无效' });
-        if ((req.method === 'POST' || suffix === '/pairing.png') && req.headers['x-drc-pair'] !== '1') {
+        if ((req.method === 'POST' || suffix.endsWith('.png')) && req.headers['x-drc-pair'] !== '1') {
           return json(res, 403, { error: '请从 Harness 的远程控制面板使用该操作' });
         }
         try { await handler(req, res); }

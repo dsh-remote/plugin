@@ -97,6 +97,22 @@ function mount(container, inline) {
   }
   figure.append(qr, check);
   panel.append(label, link, wait, toolbar, figure, error, advanced);
+  const wifiPanel=el('details'); const picker=el('select'); picker.setAttribute('aria-label','局域网网卡');
+  const toggleWifi=el('button','开启私网'); const inviteWifi=el('button','生成配对邀请'); const forgetWifi=el('button','解除私网配对');
+  const wifiInfo=el('p'); const wifiQR=el('img');wifiQR.style.display='none';wifiQR.alt='局域网配对邀请';
+  wifiPanel.open=true;
+  wifiPanel.append(el('summary','私网配对 · 局域网 / Tailscale'),el('p','手机只配对一次。在家优先局域网，在外通过已配置的 Tailscale 入口连接。只选择可信局域网。'),picker,toggleWifi,inviteWifi,forgetWifi,wifiInfo,wifiQR);
+  panel.append(wifiPanel);let wifiState={},wifiImage,wifiExpiry=0,items='';
+  function hideWifiCode(){if(wifiImage)URL.revokeObjectURL(wifiImage);wifiImage=null;wifiQR.removeAttribute('src');wifiQR.style.display='none';}
+  function paintWifi(w){wifiState=w||{};wifiPanel.hidden=!w;if(!w)return;
+    const next=JSON.stringify([w.interfaces,w.tailAvailable]);if(items!==next){items=next;picker.replaceChildren();for(const i of w.interfaces){const opt=el('option',i.name+' · '+i.address);opt.value=i.address;picker.append(opt);}if(w.tailAvailable){const opt=el('option','仅 Tailscale');opt.value='';picker.append(opt);}}
+    picker.disabled=w.enabled||!!activeButton;toggleWifi.textContent=w.enabled?'关闭私网':'开启私网';toggleWifi.disabled=!!activeButton||!w.enabled&&!w.interfaces.length&&!w.tailAvailable;
+    inviteWifi.disabled=!!activeButton||!w.ready||!!w.paired;forgetWifi.hidden=!w.paired;
+    wifiInfo.textContent=[w.sas?'核对码 '+w.sas:w.online?'手机已连接':w.paired?'已配对':'',w.stale?'局域网地址已变，请重新选择网卡。':'',w.url?'局域网：'+w.url:'',w.tail?'Tailscale：'+w.tail:'',!w.enabled?'私网已关闭':''].filter(Boolean).join(' · ');
+    if(!w.ready||w.paired||Date.now()>=wifiExpiry)hideWifiCode();}
+  toggleWifi.onclick=()=>action(toggleWifi,async()=>{await request('/wifi',wifiState.enabled?{action:'off'}:{action:'on',address:picker.value});hideWifiCode();});
+  inviteWifi.onclick=()=>action(inviteWifi,async()=>{hideWifiCode();const result=await request('/wifi',{action:'invite'});const blob=await request('/wifi.png');if(inactive)return;wifiExpiry=result.expiresAt;wifiImage=URL.createObjectURL(blob);wifiQR.src=wifiImage;wifiQR.style.display='block';});
+  forgetWifi.onclick=()=>action(forgetWifi,async()=>{if(confirm('解除这台手机的私网配对？局域网和 Tailscale 都将停止，托管中继配对不变。'))await request('/wifi',{action:'unpair'});});
   let objectUrl;
   let previousUrl;
   let expiry = 0;
@@ -116,6 +132,7 @@ function mount(container, inline) {
 
   function paint(state) {
     if (inactive) return;
+    paintWifi(state.wifi);
     const serverUrl = state.serverUrl || '';
     online = state.state === 'online';
     const titles = { online: state.onlinePhones ? '手机已连接' : state.paired ? '手机暂时离线' : '电脑已上线，等待配对',
@@ -249,6 +266,7 @@ function mount(container, inline) {
   const timer = setInterval(update, 1500);
   return () => {
     inactive = true;
+    hideWifiCode();
     clearInterval(timer);
     clearCode();
     detach();
